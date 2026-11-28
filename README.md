@@ -10,7 +10,7 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 |---|---|
 | CPU | Intel Core i9-13900H (6 P-cores + 8 E-cores, 20 threads) |
 | iGPU | Iris Xe, device ID 0xA7A0 |
-| dGPU | NVIDIA RTX 4070, powered off (`SSDT-dGPU-Off`). macOS has no driver for it |
+| dGPU | NVIDIA RTX 4070, powered off (`SSDT-dGPU-Off` v6: the GPU, then its root port in D3hot with the link and slot power off, as Linux does). macOS has no driver for it |
 | Display | Samsung ATNA60CL03 OLED, 2880x1800 @ 120 Hz, eDP 1.4 with DSC |
 | Wi-Fi / BT | Intel AX211 |
 | Audio | Realtek ALC298 (subsystem 144D:C1CC) + 4 Samsung smart amps |
@@ -25,8 +25,9 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 - Clean boot and shutdown, with no white bands during the handoff (see Fixes)
 - **System sleep without S3** with [S0ixSleep](https://github.com/vikenzo196/S0ixSleep): closing the lid or idle sleep;
   wake on lid open (also when the embedded controller misses its lid event), any key or the power button, display
-  back in about 2 s with no flashes; fans and power LED off; about 5–5.6 W for the whole laptop while asleep,
-  hourly checks included (about 10 h from a full battery); clean shutdown at 10 %, after a second reading
+  back in about 2 s with no flashes; fans and power LED off; **about 0.8 W for the whole laptop while asleep** (an
+  8-hour night took 8 % of the battery, about 1 % per hour), with the CPU package in PC10 (NVMe link in PCIe L1.2 and
+  display engine in DC5 during the sleep); clean shutdown at 10 %, after a second reading
 - **Opening the lid powers the laptop on** after a macOS shutdown, as after a Windows one (see Fixes)
 - Display sleep / wake, brightness slider and Fn+F2/F3 keys
 - **External monitor over USB-C** (DP alt mode), tested with a Dell WD19 dock: one monitor, extended or mirrored,
@@ -47,8 +48,9 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 
 **Limits / known issues**
 - Sleep is not real S0ix: the firmware has no S3 and macOS has no Modern Standby, so S0ixSleep keeps the CPU in its
-  lowest state while devices are powered down by their drivers. The package stays in PC3 because the display
-  engine cannot use panel self refresh or DC5/DC6, so it draws more than Windows Modern Standby
+  lowest state while devices are powered down by their drivers. The package reaches PC10 (~0.2–0.3 W), but the
+  chipset never enters S0i2.0 (SLP_S0) under macOS, although Linux does on this laptop. What has been ruled out is in
+  [S0ixStandby#7](https://github.com/labrouss/S0ixStandby/issues/7)
 - Hibernation does not work (macOS falls back to S3, which resets the laptop)
 - Battery life: about 15–16 W at idle, so roughly 3.5 h. The package stays in PC2/PC3, as it does on Windows with the
   vendor drivers: this is a platform limit. Dark mode saves about 1 W on the OLED.
@@ -58,9 +60,9 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 - AirPlay from the Mac to a TV: the TV stays on the first frame (the hardware H.264 encoder crashes in Intel's
   video driver after the first frame, in the low-latency mode AirPlay uses)
 - Keyboard backlight key (Fn+F9) does nothing: the level is set from the command line
-- The battery percentage is sometimes wrong right after a wake or at boot (for example 1 %), until macOS reads the
-  battery again or the charger is plugged in: the EC reports a wrong remaining capacity for a few seconds. Under
-  investigation; the sleep daemon confirms a low reading before shutting down
+- The battery percentage can be wrong for a moment right after a wake or at boot: the EC reports a wrong remaining
+  capacity for a few seconds. S0ixSleep makes macOS read the battery again 5, 15, 30 and 60 s after each wake, and the
+  sleep daemon confirms a low reading before shutting down
 - macOS updates: the WindowServer YUV patch in the fork only applies to the macOS builds it knows (now 25G342).
   After an update it stays off until the fork learns the new build: until then use a static lock-screen wallpaper
   and avoid AirPlay to the Mac
@@ -91,10 +93,13 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 | Speakers sound thin compared with Windows | EQ derived from Samsung's Dolby tuning for this model, see `audio/` |
 | Opening the lid powered the laptop on after a Windows shutdown, not after a macOS one | Before S5 the firmware's `GPTS` tells the SMI handler to arm power-on-by-lid only when the Samsung Windows driver has set `\_SB.SCAI.DVLD`. `SSDT-S2QPTS` (version 4) sets it on macOS for shutdown only and calls the original (DSDT rename `GPTS` → `XGPT`) |
 | Sleep reset the laptop (no S3 in the firmware) | [S0ixSleep](https://github.com/vikenzo196/S0ixSleep) replaces macOS's final S3 entry with a low-power wait, with its daemon (`extras/s0ixsleep/`). `SSDT-S2QPTS` plus two DSDT renames (`QPTS`/`QWAK` → `XPTS`/`XWAK`) tell the EC about Modern Standby instead of S3 (fans and LED off, keyboard alive after wake) and keep the lid state honest after timer wakes. The fork with `-wex-s0ixsleep` keeps the kept eDP dark through the sleep and resets the GT from S0ixSleep's wait hook |
+| CPU package stuck in PC3 during sleep (~1.5 W) | Two causes. The NVMe link stayed in plain L1 (macOS never enables L1 PM Substates), which keeps the clock request asserted: S0ixSleep's `SLEEP_L12=00:06.0` puts it in PCI-PM L1.2 during the sleep (`AWAKE_L12=1`: ASPM L1.2 while awake too). The display engine stayed on: the fork with `-wex-dc5sleep` turns the eDP chain off and enters DC5 during the sleep ([0.8.3-gb3u.4](https://github.com/vikenzo196/WhateverXe/releases/tag/0.8.3-gb3u.4)). Package now ~0.2–0.3 W in PC10, whole laptop ~0.8 W |
+| Bottom of the brightness slider almost black on the OLED | `wex-edp-auxbl-min=96` in the fork ([0.8.3-gb3u.5](https://github.com/vikenzo196/WhateverXe/releases/tag/0.8.3-gb3u.5)): the slider starts at panel level 96 instead of 7 |
 | No sound after adding kexts (AppleALC did not attach to AppleHDA) | Lilu's pool for function wrappers (4 KB) runs out with the ~170 wrappers of the WhateverXe fork. This EFI's Lilu is 1.7.3 built with a 16 KB pool: `patches/Lilu/lilu-16k.patch` |
 
 The modified WhateverXe source is at <https://github.com/vikenzo196/WhateverXe> (branch `fb-norefresh`: upstream 0.8.3
-plus this laptop's eDP DSC/AUX backlight, XE-PM, GPU-reset, WindowServer YUV, boot/shutdown handoff and USB-C output work).
+plus this laptop's eDP DSC/AUX backlight, XE-PM, GPU-reset, WindowServer YUV, boot/shutdown handoff, USB-C output and
+DC5 sleep work).
 `WhateverXe-dsc.kext` in this EFI is built from it.
 
 ## Installation
@@ -111,6 +116,8 @@ plus this laptop's eDP DSC/AUX backlight, XE-PM, GPU-reset, WindowServer YUV, bo
 
 Notes:
 - `ACPI/DSDT.aml` is a patched dump of this laptop's firmware table (`_OSI` → `XOSI`, EC brightness rename, `QPTS`/`QWAK`/`GPTS` → `XPTS`/`XWAK`/`XGPT` for `SSDT-S2QPTS`). It depends on the BIOS version: replace it with your own patched dump if yours differs. The source of `SSDT-S2QPTS` is in the [S0ixSleep Samsung example](https://github.com/vikenzo196/S0ixSleep/tree/main/acpi/examples/samsung-galaxy-book3).
+- `ACPI/SSDT-S0IXIDLE.aml` is in `ACPI > Add` but disabled: it switches macOS to Deep Idle sleep (experimental in
+  S0ixSleep 0.1.7, no gain on this laptop so far). Leave it off.
 - `HibernationFixup.kext` is still in `Kexts` but disabled (left from the hibernation tests, which failed: macOS falls back to S3).
 - OpenCore boot-args are applied from `config.plist` at every boot (NVRAM Delete + Add). Change them there, not only with `nvram`.
 - The picker timeout is 1 s: press any key to stop it. File logging is off (`Misc/Debug/Target = 3`; 67 turns it back on).
@@ -119,7 +126,8 @@ Notes:
 
 Acidanthera (OpenCore, Lilu, VirtualSMC, AppleALC, WhateverGreen and friends), b00t0x (WhateverXe, WhateverXe Graphics),
 the NootedGreen authors, the VoodooI2C and VoodooPS2 teams, OpenIntelWireless (itlwm, IntelBluetoothFirmware) and
-lshbluesky (Tahoe Bluetooth fork), rodgod-rr (IntelHybridCores), lamjiidii1 (TGLDmic), USBToolBox, and the authors of
+lshbluesky (Tahoe Bluetooth fork), rodgod-rr (IntelHybridCores), lamjiidii1 (TGLDmic), USBToolBox, labrouss and the contributors of
+[S0ixStandby](https://github.com/labrouss/S0ixStandby) (HPET comparator fix, Deep Idle), and the authors of
 Linux's `samsung-galaxybook` driver (protocol used by GalaxyBookKbd).
 
 ## License

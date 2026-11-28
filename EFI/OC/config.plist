@@ -126,6 +126,14 @@
 				<key>Path</key>
 				<string>SSDT-S2QPTS.aml</string>
 			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>Deep Idle: LPS0 and LXEN for Darwin (S0ixSleep platform actions)</string>
+				<key>Enabled</key>
+				<false/>
+				<key>Path</key>
+				<string>SSDT-S0IXIDLE.aml</string>
+			</dict>
 		</array>
 		<key>Delete</key>
 		<array/>
@@ -1600,7 +1608,7 @@
 				AAAAAAAAAAAAAAAAAAA=
 				</data>
 				<key>boot-args</key>
-				<string>keepsyms=1 msgbuf=1048576 ctrsmt=off -ibtcompatbeta -wegnoegpu -allow3d -disablegfxfirmware -igfxdvmt -wex-edp-keep -wex-edp-dsc shda-lang=it alcverbs=1 -wex-edp-blank rtcfx_exclude=0x80-0xAB -wex-mtl-poshfix -wex-edp-auxbl -wex-pm -tgldmic gfxrst=4 -wex-s0ixsleep</string>
+				<string>keepsyms=1 msgbuf=1048576 ctrsmt=off -ibtcompatbeta -wegnoegpu -allow3d -disablegfxfirmware -igfxdvmt -wex-edp-keep -wex-edp-dsc shda-lang=it alcverbs=1 -wex-edp-blank rtcfx_exclude=0x80-0xAB -wex-mtl-poshfix -wex-edp-auxbl -wex-pm -tgldmic gfxrst=4 -wex-s0ixsleep -wex-dc5sleep wex-edp-auxbl-min=96</string>
 				<key>csr-active-config</key>
 				<data>
 				QwoAAA==
