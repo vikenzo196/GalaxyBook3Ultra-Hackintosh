@@ -10,7 +10,7 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 |---|---|
 | CPU | Intel Core i9-13900H (6 P-cores + 8 E-cores, 20 threads) |
 | iGPU | Iris Xe, device ID 0xA7A0 |
-| dGPU | NVIDIA RTX 4070, powered off (`SSDT-dGPU-Off` v6: the GPU, then its root port in D3hot with the link and slot power off, as Linux does). macOS has no driver for it |
+| dGPU | NVIDIA RTX 4070, powered off (`SSDT-dGPU-Off` v8: the GPU and then its root port in D3hot, then the firmware's own power-off with the link in L2/L3 and the slot clock and power off, in Linux's order). macOS has no driver for it |
 | Display | Samsung ATNA60CL03 OLED, 2880x1800 @ 120 Hz, eDP 1.4 with DSC |
 | Wi-Fi / BT | Intel AX211 |
 | Audio | Realtek ALC298 (subsystem 144D:C1CC) + 4 Samsung smart amps |
@@ -36,7 +36,8 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 - Trackpad as a precision touchpad with gestures; **moving a finger wakes the display**, even after a long sleep
 - Keyboard backlight: turns off and on with the display, level 0–3 from the command line, with [GalaxyBookKbd](https://github.com/vikenzo196/GalaxyBookKbd) (user-space part also in `extras/keyboard-backlight/`)
 - P/E-core aware scheduling ([IntelHybridCores](https://github.com/rodgod-rr/IntelHybridCores)): background work runs on the E-cores
-- CPU boost (single core ~4.8 GHz with XE-PM); unused PCI functions put in D3
+- CPU boost (single core ~4.8 GHz with XE-PM); unused PCI functions put in D3; about 4.6 W of package power at idle
+  with the screen on (Ice Lake CPUID spoof, see Fixes)
 - Wi-Fi (itlwm, patched for a network-switch panic, see `patches/`)
 - Bluetooth (AX211 on internal port HS10, lshbluesky's Tahoe fork of IntelBluetoothFirmware + IntelBTPatcher)
 - Audio (ALC298 + amplifier init); optional Dolby-derived EQ, see `audio/`
@@ -52,17 +53,18 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
   chipset never enters S0i2.0 (SLP_S0) under macOS, although Linux does on this laptop. What has been ruled out is in
   [S0ixStandby#7](https://github.com/labrouss/S0ixStandby/issues/7)
 - Hibernation does not work (macOS falls back to S3, which resets the laptop)
-- Battery life: about 15–16 W at idle, so roughly 3.5 h. The package stays in PC2/PC3, as it does on Windows with the
-  vendor drivers: this is a platform limit. Dark mode saves about 1 W on the OLED.
+- Battery life: about 15–16 W at idle, so roughly 3.5 h (measured before the Ice Lake spoof, which saves about 2 W of
+  package power). The package stays in PC2/PC3 with the screen on, as it does on Windows with the vendor drivers: this
+  is a platform limit. Dark mode saves about 1 W on the OLED.
 - Scrolling in heavy apps (App Store, WhatsApp) has occasional hitches at 120 Hz. Instruments attributes them to the
   apps' own main-thread work, not to the GPU or the driver
 - The animated lock-screen wallpaper has occasional micro-stutter: WindowServer is close to the 8.3 ms budget at 120 Hz
 - AirPlay from the Mac to a TV: the TV stays on the first frame (the hardware H.264 encoder crashes in Intel's
   video driver after the first frame, in the low-latency mode AirPlay uses)
 - Keyboard backlight key (Fn+F9) does nothing: the level is set from the command line
-- The battery percentage can be wrong for a moment right after a wake or at boot: the EC reports a wrong remaining
-  capacity for a few seconds. S0ixSleep makes macOS read the battery again 5, 15, 30 and 60 s after each wake, and the
-  sleep daemon confirms a low reading before shutting down
+- The EC sometimes reports a wrong, much too low battery charge after a wake or at boot, for a few seconds or for more
+  than 10 minutes. `SSDT-BATFIX` keeps it off the screen and the sleep daemon ignores it (see Fixes); a real drop still
+  shows within a few minutes
 - macOS updates: the WindowServer YUV patch in the fork only applies to the macOS builds it knows (now 25G342).
   After an update it stays off until the fork learns the new build: until then use a static lock-screen wallpaper
   and avoid AirPlay to the Mac
@@ -88,18 +90,20 @@ OpenCore EFI and notes for the **Samsung Galaxy Book3 Ultra (NP964XFH)** running
 | Trackpad only woke the display with a click | VoodooI2CHID declares user activity on touch ([VoodooI2CHID#83](https://github.com/VoodooI2C/VoodooI2CHID/pull/83)). VoodooI2C, its plug-ins and VoodooI2CHID in this EFI are built **together** from one tree: never swap only the HID kext |
 | Background work running on the P-cores | IntelHybridCores (mode 2) with CpuTopologyRebuild `ctrsmt=off` (`ctrsmt=full` disables its scheduler). Background package power drops by 18–33% |
 | Low single-core clocks | XE-PM (`-wex-pm`) in the fork: HWP rescale on hybrid P-cores, EPP 0 |
+| Idle package power about 6.6 W with the screen on | Ice Lake CPUID spoof (`Kernel > Emulate > Cpuid1Data` `E5060700`): about 4.6 W at the same performance. XCPM then uses HWP package control, which XE-PM follows since [0.8.3-gb3u.6](https://github.com/vikenzo196/WhateverXe/releases/tag/0.8.3-gb3u.6) (before, the P-cores stayed capped at about 4.2 GHz) |
 | Kernel panic when switching Wi-Fi networks | Patched itlwm, see `patches/itlwm` ([itlwm#1078](https://github.com/OpenIntelWireless/itlwm/pull/1078)) |
 | Full-screen video crashed WindowServer | WindowServer YUV patch in the fork (YUV layers composited by Metal instead of GVA). Do **not** disable it with `-wex-ws-gva`: the lock-screen wallpaper video then hangs the GPU |
 | Speakers sound thin compared with Windows | EQ derived from Samsung's Dolby tuning for this model, see `audio/` |
 | Opening the lid powered the laptop on after a Windows shutdown, not after a macOS one | Before S5 the firmware's `GPTS` tells the SMI handler to arm power-on-by-lid only when the Samsung Windows driver has set `\_SB.SCAI.DVLD`. `SSDT-S2QPTS` (version 4) sets it on macOS for shutdown only and calls the original (DSDT rename `GPTS` → `XGPT`) |
 | Sleep reset the laptop (no S3 in the firmware) | [S0ixSleep](https://github.com/vikenzo196/S0ixSleep) replaces macOS's final S3 entry with a low-power wait, with its daemon (`extras/s0ixsleep/`). `SSDT-S2QPTS` plus two DSDT renames (`QPTS`/`QWAK` → `XPTS`/`XWAK`) tell the EC about Modern Standby instead of S3 (fans and LED off, keyboard alive after wake) and keep the lid state honest after timer wakes. The fork with `-wex-s0ixsleep` keeps the kept eDP dark through the sleep and resets the GT from S0ixSleep's wait hook |
 | CPU package stuck in PC3 during sleep (~1.5 W) | Two causes. The NVMe link stayed in plain L1 (macOS never enables L1 PM Substates), which keeps the clock request asserted: S0ixSleep's `SLEEP_L12=00:06.0` puts it in PCI-PM L1.2 during the sleep (`AWAKE_L12=1`: ASPM L1.2 while awake too). The display engine stayed on: the fork with `-wex-dc5sleep` turns the eDP chain off and enters DC5 during the sleep ([0.8.3-gb3u.4](https://github.com/vikenzo196/WhateverXe/releases/tag/0.8.3-gb3u.4)). Package now ~0.2–0.3 W in PC10, whole laptop ~0.8 W |
+| Battery percentage dropping after a wake (for example 62 % → 39 % in an hour of sleep, or 0 %) and staying wrong for minutes | The EC reports a wrong remaining capacity with the voltage of a well charged battery. `SSDT-BATFIX` (DSDT rename of `BAT1._BST` → `XBST`) holds a drop of more than 500 mAh until it is believable, and S0ixSleep's `LOW_BATTERY_MV=15300` keeps the battery guard from shutting down on it ([S0ixSleep 0.1.8](https://github.com/vikenzo196/S0ixSleep/releases/tag/0.1.8)) |
 | Bottom of the brightness slider almost black on the OLED | `wex-edp-auxbl-min=96` in the fork ([0.8.3-gb3u.5](https://github.com/vikenzo196/WhateverXe/releases/tag/0.8.3-gb3u.5)): the slider starts at panel level 96 instead of 7 |
 | No sound after adding kexts (AppleALC did not attach to AppleHDA) | Lilu's pool for function wrappers (4 KB) runs out with the ~170 wrappers of the WhateverXe fork. This EFI's Lilu is 1.7.3 built with a 16 KB pool: `patches/Lilu/lilu-16k.patch` |
 
 The modified WhateverXe source is at <https://github.com/vikenzo196/WhateverXe> (branch `fb-norefresh`: upstream 0.8.3
-plus this laptop's eDP DSC/AUX backlight, XE-PM, GPU-reset, WindowServer YUV, boot/shutdown handoff, USB-C output and
-DC5 sleep work).
+plus this laptop's eDP DSC/AUX backlight, XE-PM, GPU-reset, WindowServer YUV, boot/shutdown handoff, USB-C output,
+DC5 sleep and PSR1 work).
 `WhateverXe-dsc.kext` in this EFI is built from it.
 
 ## Installation
@@ -115,9 +119,9 @@ DC5 sleep work).
 7. Keep a second OpenCore on a USB stick as a fallback. If it lacks `SSDT-PNLF`, brightness stays at minimum.
 
 Notes:
-- `ACPI/DSDT.aml` is a patched dump of this laptop's firmware table (`_OSI` → `XOSI`, EC brightness rename, `QPTS`/`QWAK`/`GPTS` → `XPTS`/`XWAK`/`XGPT` for `SSDT-S2QPTS`). It depends on the BIOS version: replace it with your own patched dump if yours differs. The source of `SSDT-S2QPTS` is in the [S0ixSleep Samsung example](https://github.com/vikenzo196/S0ixSleep/tree/main/acpi/examples/samsung-galaxy-book3).
+- `ACPI/DSDT.aml` is a patched dump of this laptop's firmware table (`_OSI` → `XOSI`, EC brightness rename, `QPTS`/`QWAK`/`GPTS` → `XPTS`/`XWAK`/`XGPT` for `SSDT-S2QPTS`, `BAT1._BST` → `XBST` for `SSDT-BATFIX`). It depends on the BIOS version: replace it with your own patched dump if yours differs. The sources of `SSDT-S2QPTS` and `SSDT-BATFIX` are in the [S0ixSleep Samsung example](https://github.com/vikenzo196/S0ixSleep/tree/main/acpi/examples/samsung-galaxy-book3).
 - `ACPI/SSDT-S0IXIDLE.aml` is in `ACPI > Add` but disabled: it switches macOS to Deep Idle sleep (experimental in
-  S0ixSleep 0.1.7, no gain on this laptop so far). Leave it off.
+  S0ixSleep 0.1.7+, no gain on this laptop so far). Leave it off.
 - `HibernationFixup.kext` is still in `Kexts` but disabled (left from the hibernation tests, which failed: macOS falls back to S3).
 - OpenCore boot-args are applied from `config.plist` at every boot (NVRAM Delete + Add). Change them there, not only with `nvram`.
 - The picker timeout is 1 s: press any key to stop it. File logging is off (`Misc/Debug/Target = 3`; 67 turns it back on).
